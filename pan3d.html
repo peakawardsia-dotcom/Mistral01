@@ -1,0 +1,562 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#1c1026">
+<title>PAN 3D: La Torre Crocante</title>
+<style>
+:root{color-scheme:dark;font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+*{box-sizing:border-box}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#1c1026;user-select:none;-webkit-user-select:none}
+body{touch-action:none}
+button{font:inherit;cursor:pointer;-webkit-tap-highlight-color-transparent}
+#app{position:fixed;inset:0;overflow:hidden}
+#gl{display:block;width:100%;height:100%;touch-action:none}
+#hud{position:absolute;z-index:4;top:calc(14px + env(safe-area-inset-top));left:calc(14px + env(safe-area-inset-left));display:flex;gap:8px;pointer-events:none}
+.hud-box{padding:9px 12px;border:1px solid rgba(255,224,170,.25);border-radius:13px;background:rgba(28,16,38,.66);color:#ffe8bd;font-size:13px;font-weight:800;backdrop-filter:blur(6px)}
+#pauseBtn{position:absolute;z-index:6;top:calc(12px + env(safe-area-inset-top));right:calc(12px + env(safe-area-inset-right));width:46px;height:46px;border:1px solid rgba(255,224,170,.35);border-radius:14px;background:rgba(28,16,38,.72);color:#ffe8bd;font-size:20px;display:none;backdrop-filter:blur(6px)}
+#hint{position:absolute;z-index:4;left:50%;bottom:calc(20px + env(safe-area-inset-bottom));transform:translateX(-50%);width:max-content;max-width:90%;padding:9px 14px;border-radius:999px;background:rgba(28,16,38,.58);color:#f3ddc2;font-size:12px;font-weight:700;text-align:center;pointer-events:none;display:none}
+#toast{position:absolute;z-index:5;left:50%;top:22%;transform:translateX(-50%);color:#ffe8a3;font-size:26px;font-weight:900;text-shadow:0 3px 0 #6f351b,0 8px 24px rgba(0,0,0,.45);opacity:0;transition:opacity .18s;pointer-events:none;white-space:nowrap}
+#overlay{position:absolute;inset:0;z-index:10;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(12,7,18,.68);backdrop-filter:blur(7px);text-align:center}
+#overlay.hidden{display:none}
+.panel{width:100%;max-width:430px;padding:30px 24px;border-radius:26px;border:1px solid rgba(255,218,150,.28);background:linear-gradient(160deg,rgba(91,52,81,.96),rgba(35,20,44,.97));box-shadow:0 24px 80px rgba(0,0,0,.5)}
+#overlayIcon{font-size:54px;line-height:1;filter:drop-shadow(0 8px 12px rgba(0,0,0,.35))}
+h1{margin:12px 0 10px;color:#ffd98a;font-size:clamp(32px,8vw,52px);line-height:1.05;text-shadow:0 3px 0 #6f351b,0 8px 24px rgba(0,0,0,.4)}
+#overlayText{margin:0 auto 22px;max-width:340px;color:#f3ddc2;font-size:15px;line-height:1.55;white-space:pre-line}
+.btn{display:block;width:100%;margin:10px 0 0;padding:14px 18px;border:0;border-radius:15px;background:linear-gradient(#ffd98a,#d9943f);color:#3b1e10;font-weight:900;font-size:17px;box-shadow:0 6px 0 #7a3f1d,0 12px 24px rgba(0,0,0,.25)}
+.btn:active{transform:translateY(3px);box-shadow:0 3px 0 #7a3f1d}
+.btn.secondary{background:rgba(255,238,196,.1);color:#ffe8bd;border:1px solid rgba(255,224,170,.3);box-shadow:none;font-size:15px}
+[hidden]{display:none!important}
+@media(max-height:520px){.panel{padding:18px 20px}#overlayIcon{font-size:36px}h1{margin:6px 0;font-size:30px}#overlayText{margin-bottom:12px;font-size:13px}.btn{padding:10px 14px;margin-top:6px}}
+</style>
+</head>
+<body>
+<div id="app">
+<canvas id="gl" aria-label="PAN 3D, juego de apilar panes en 3D"></canvas>
+<div id="hud"><div class="hud-box" id="level">PISO 1/8</div><div class="hud-box" id="score">PUNTOS 0</div></div>
+<button id="pauseBtn" aria-label="Pausar">⏸</button>
+<div id="hint">TOCA PARA SOLTAR · ARRASTRA PARA ROTAR</div>
+<div id="toast"></div>
+<div id="overlay">
+<div class="panel">
+<div id="overlayIcon">🍞</div>
+<h1 id="overlayTitle">PAN 3D</h1>
+<p id="overlayText"></p>
+<button id="overlayBtn" class="btn"></button>
+<button id="secondaryBtn" class="btn secondary" hidden></button>
+</div>
+</div>
+</div>
+<script>
+(() => {
+'use strict';
+const canvas=document.getElementById('gl');
+const overlay=document.getElementById('overlay');
+const overlayIcon=document.getElementById('overlayIcon');
+const overlayTitle=document.getElementById('overlayTitle');
+const overlayText=document.getElementById('overlayText');
+const overlayBtn=document.getElementById('overlayBtn');
+const secondaryBtn=document.getElementById('secondaryBtn');
+const pauseBtn=document.getElementById('pauseBtn');
+const hint=document.getElementById('hint');
+const toast=document.getElementById('toast');
+const levelEl=document.getElementById('level');
+const scoreEl=document.getElementById('score');
+const gl=canvas.getContext('webgl',{antialias:true,alpha:false,powerPreference:'high-performance'})||canvas.getContext('experimental-webgl');
+if(!gl){
+overlayIcon.textContent='⚠️';
+overlayTitle.textContent='WebGL no disponible';
+overlayText.textContent='Abre este archivo en un navegador móvil o de escritorio con WebGL activado.';
+overlayBtn.hidden=true;
+overlay.classList.remove('hidden');
+return;
+}
+const vertexSource=`
+attribute vec3 aPosition;
+attribute vec3 aNormal;
+attribute vec3 aColor;
+uniform mat4 uModel;
+uniform mat4 uView;
+uniform mat4 uProj;
+varying vec3 vNormal;
+varying vec3 vColor;
+varying vec3 vWorld;
+void main(){
+vec4 world=uModel*vec4(aPosition,1.0);
+vWorld=world.xyz;
+vNormal=normalize(mat3(uModel)*aNormal);
+vColor=aColor;
+gl_Position=uProj*uView*world;
+}`;
+const fragmentSource=`
+precision mediump float;
+varying vec3 vNormal;
+varying vec3 vColor;
+varying vec3 vWorld;
+uniform vec3 uLightDir;
+uniform vec3 uCamera;
+uniform vec3 uFogColor;
+uniform float uAlpha;
+void main(){
+vec3 N=normalize(vNormal);
+vec3 L=normalize(uLightDir);
+vec3 V=normalize(uCamera-vWorld);
+float diff=max(dot(N,L),0.0);
+float spec=pow(max(dot(reflect(-L,N),V),0.0),28.0)*0.22;
+float ambient=0.38+0.22*max(N.y,0.0);
+vec3 color=vColor*(ambient+0.72*diff)+vec3(spec);
+float dist=length(uCamera-vWorld);
+float fog=smoothstep(20.0,48.0,dist)*0.45;
+color=mix(color,uFogColor,fog);
+color=pow(max(color,vec3(0.0)),vec3(0.88));
+gl_FragColor=vec4(color,uAlpha);
+}`;
+function compileShader(type,source){
+const shader=gl.createShader(type);
+gl.shaderSource(shader,source);
+gl.compileShader(shader);
+if(!gl.getShaderParameter(shader,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(shader)||'Error de shader');
+return shader;
+}
+const program=gl.createProgram();
+gl.attachShader(program,compileShader(gl.VERTEX_SHADER,vertexSource));
+gl.attachShader(program,compileShader(gl.FRAGMENT_SHADER,fragmentSource));
+gl.linkProgram(program);
+if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(program)||'Error de programa');
+gl.useProgram(program);
+const attribs={position:gl.getAttribLocation(program,'aPosition'),normal:gl.getAttribLocation(program,'aNormal'),color:gl.getAttribLocation(program,'aColor')};
+const uniforms={model:gl.getUniformLocation(program,'uModel'),view:gl.getUniformLocation(program,'uView'),proj:gl.getUniformLocation(program,'uProj'),light:gl.getUniformLocation(program,'uLightDir'),camera:gl.getUniformLocation(program,'uCamera'),fog:gl.getUniformLocation(program,'uFogColor'),alpha:gl.getUniformLocation(program,'uAlpha')};
+gl.enable(gl.DEPTH_TEST);
+gl.depthFunc(gl.LEQUAL);
+gl.disable(gl.CULL_FACE);
+gl.clearColor(.12,.07,.18,1);
+function clamp(v,min,max){return Math.max(min,Math.min(max,v))}
+function rand(min,max){return min+Math.random()*(max-min)}
+function identity(){return [1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]}
+function mul(a,b){
+const o=new Array(16);
+for(let c=0;c<4;c++)for(let r=0;r<4;r++)o[c*4+r]=a[r]*b[c*4]+a[4+r]*b[c*4+1]+a[8+r]*b[c*4+2]+a[12+r]*b[c*4+3];
+return o;
+}
+function translation(x,y,z){const m=identity();m[12]=x;m[13]=y;m[14]=z;return m}
+function scaling(x,y,z){const m=identity();m[0]=x;m[5]=y;m[10]=z;return m}
+function rotationY(a){const c=Math.cos(a),s=Math.sin(a);const m=identity();m[0]=c;m[2]=-s;m[8]=s;m[10]=c;return m}
+function perspective(fov,aspect,near,far){
+const f=1/Math.tan(fov/2),m=new Array(16).fill(0);
+m[0]=f/aspect;m[5]=f;m[10]=(far+near)/(near-far);m[11]=-1;m[14]=2*far*near/(near-far);
+return m;
+}
+function sub(a,b){return [a[0]-b[0],a[1]-b[1],a[2]-b[2]]}
+function cross(a,b){return [a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]]}
+function dot(a,b){return a[0]*b[0]+a[1]*b[1]+a[2]*b[2]}
+function normalize(v){const l=Math.hypot(v[0],v[1],v[2])||1;return [v[0]/l,v[1]/l,v[2]/l]}
+function lookAt(eye,center,up){
+const z=normalize(sub(eye,center));
+const x=normalize(cross(up,z));
+const y=cross(z,x);
+return [x[0],y[0],z[0],0,x[1],y[1],z[1],0,x[2],y[2],z[2],0,-dot(x,eye),-dot(y,eye),-dot(z,eye),1];
+}
+function makeMesh(pos,col,idx){
+const mesh={count:idx.length};
+for(const [key,data] of [['position',pos],['normal',new Array(pos.length).fill(0)],['color',col]]){
+const buffer=gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
+gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(data),gl.STATIC_DRAW);
+mesh[key]=buffer;
+}
+mesh.index=gl.createBuffer();
+gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,mesh.index);
+gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint16Array(idx),gl.STATIC_DRAW);
+return mesh;
+}
+function finalizeMesh(pos,col,idx,center){
+const normals=new Array(pos.length).fill(0);
+for(let i=0;i<idx.length;i+=3){
+const a=idx[i]*3,b=idx[i+1]*3,c=idx[i+2]*3;
+const ab=[pos[b]-pos[a],pos[b+1]-pos[a+1],pos[b+2]-pos[a+2]];
+const ac=[pos[c]-pos[a],pos[c+1]-pos[a+1],pos[c+2]-pos[a+2]];
+const n=cross(ab,ac);
+for(const v of [a,b,c]){normals[v]+=n[0];normals[v+1]+=n[1];normals[v+2]+=n[2]}
+}
+for(let i=0;i<pos.length;i+=3){
+let n=normalize([normals[i],normals[i+1],normals[i+2]]);
+const p=[pos[i]-center[0],pos[i+1]-center[1],pos[i+2]-center[2]];
+if(dot(n,p)<0)n=[-n[0],-n[1],-n[2]];
+normals[i]=n[0];normals[i+1]=n[1];normals[i+2]=n[2];
+}
+const mesh=makeMesh(pos,col,idx);
+gl.bindBuffer(gl.ARRAY_BUFFER,mesh.normal);
+gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(normals),gl.STATIC_DRAW);
+return mesh;
+}
+function createBox(w,h,d,color){
+const x=w/2,y=h/2,z=d/2;
+const faces=[
+[[x,-y,-z],[x,y,-z],[x,y,z],[x,-y,z]],
+[[-x,-y,z],[-x,y,z],[-x,y,-z],[-x,-y,-z]],
+[[-x,y,-z],[-x,y,z],[x,y,z],[x,y,-z]],
+[[-x,-y,z],[-x,-y,-z],[x,-y,-z],[x,-y,z]],
+[[-x,-y,z],[x,-y,z],[x,y,z],[-x,y,z]],
+[[x,-y,-z],[-x,-y,-z],[-x,y,-z],[x,y,-z]]
+];
+const pos=[],col=[],idx=[];
+faces.forEach((face,fi)=>{
+const shade=fi%2?.88:1;
+face.forEach(p=>{pos.push(...p);col.push(color[0]*shade,color[1]*shade,color[2]*shade)});
+const n=fi*4;idx.push(n,n+1,n+2,n,n+2,n+3);
+});
+return finalizeMesh(pos,col,idx,[0,0,0]);
+}
+function createGround(){
+const pos=[],col=[],idx=[];
+const tiles=30;
+for(let z=0;z<tiles;z++)for(let x=0;x<tiles;x++){
+const x0=x-tiles/2,x1=x0+1,z0=z-tiles/2,z1=z0+1;
+const alt=(x+z)%2;
+const base=alt?[.30,.20,.16]:[.36,.25,.19];
+const n=pos.length/3;
+pos.push(x0,0,z0,x0,0,z1,x1,0,z1,x1,0,z0);
+for(let i=0;i<4;i++)col.push(base[0]+rand(-.015,.015),base[1]+rand(-.015,.015),base[2]+rand(-.015,.015));
+idx.push(n,n+1,n+2,n,n+2,n+3);
+}
+return finalizeMesh(pos,col,idx,[0,-1,0]);
+}
+function createDisc(color){
+const pos=[0,0,0],col=[...color],idx=[];
+const seg=40;
+for(let i=0;i<=seg;i++){
+const a=i/seg*Math.PI*2;
+pos.push(Math.cos(a),0,Math.sin(a));
+col.push(...color);
+}
+for(let i=1;i<=seg;i++)idx.push(0,i,i+1);
+return finalizeMesh(pos,col,idx,[0,-1,0]);
+}
+function createEllipsoid(rx,ry,rz,color,seg=20,rings=14){
+const pos=[],col=[],idx=[];
+for(let j=0;j<=rings;j++){
+const v=-Math.PI/2+Math.PI*j/rings;
+for(let i=0;i<=seg;i++){
+const u=i/seg*Math.PI*2;
+const x=rx*Math.cos(v)*Math.cos(u),y=ry*Math.sin(v),z=rz*Math.cos(v)*Math.sin(u);
+pos.push(x,y,z);
+const shade=1+rand(-.04,.04);
+col.push(color[0]*shade,color[1]*shade,color[2]*shade);
+}
+}
+for(let j=0;j<rings;j++)for(let i=0;i<seg;i++){
+const a=j*(seg+1)+i,b=a+seg+1;
+idx.push(a,b,a+1,b,b+1,a+1);
+}
+return finalizeMesh(pos,col,idx,[0,0,0]);
+}
+function signedPow(v,p){return Math.sign(v)*Math.pow(Math.abs(v),p)}
+function createBreadMesh(){
+const pos=[],col=[],idx=[];
+const seg=64,rings=40;
+for(let j=0;j<=rings;j++){
+const v=-Math.PI/2+Math.PI*j/rings;
+for(let i=0;i<=seg;i++){
+const u=-Math.PI+Math.PI*2*i/seg;
+const cv=signedPow(Math.cos(v),.5),sv=signedPow(Math.sin(v),.5);
+const cu=signedPow(Math.cos(u),.55),su=signedPow(Math.sin(u),.55);
+const x=1.35*cv*cu;
+let y=.5*sv+.5;
+const z=.85*cv*su;
+y=Math.max(.04,y);
+pos.push(x,y,z);
+const t=clamp(y,0,1);
+let r=.45+(.98-.45)*t,g=.20+(.72-.20)*t,b=.07+(.34-.07)*t;
+const noise=Math.sin(x*12.9898+z*78.233+y*37.719)*.035;
+r+=noise;g+=noise*.7;b+=noise*.4;
+if(y>.72){
+for(let k=-1;k<=1;k++){
+const d=Math.abs(x-(k*.42+.22*z));
+if(d<.055){r=.42;g=.19;b=.07}
+else if(d<.085){r=Math.min(1,r+.12);g=Math.min(1,g+.1);b+=.05}
+}
+}
+col.push(clamp(r,0,1),clamp(g,0,1),clamp(b,0,1));
+}
+}
+for(let j=0;j<rings;j++)for(let i=0;i<seg;i++){
+const a=j*(seg+1)+i,b=a+seg+1;
+idx.push(a,b,a+1,b,b+1,a+1);
+}
+return finalizeMesh(pos,col,idx,[0,.5,0]);
+}
+const groundMesh=createGround();
+const baseMesh=createBox(3.6,.3,2.6,[.55,.30,.14]);
+const decorA=createBox(1.5,1.8,1.5,[.25,.15,.13]);
+const decorB=createBox(1.2,1.2,1.2,[.35,.22,.16]);
+const decorC=createBox(.8,.8,.8,[.85,.45,.15]);
+const breadMesh=createBreadMesh();
+const seedMesh=createEllipsoid(.07,.025,.045,[1,.93,.72],16,10);
+const discMesh=createDisc([.02,.01,.02]);
+const particleMesh=createEllipsoid(.08,.08,.08,[1,.75,.3],8,6);
+const seeds=[[-.75,.93,-.25,.4],[-.25,.98,.3,-.2],[.25,.98,-.35,.7],[.75,.93,.2,-.5],[-.45,.96,.45,.1],[.45,.96,.45,.9]];
+function drawMesh(mesh,model,alpha=1){
+gl.bindBuffer(gl.ARRAY_BUFFER,mesh.position);
+gl.enableVertexAttribArray(attribs.position);
+gl.vertexAttribPointer(attribs.position,3,gl.FLOAT,false,0,0);
+gl.bindBuffer(gl.ARRAY_BUFFER,mesh.normal);
+gl.enableVertexAttribArray(attribs.normal);
+gl.vertexAttribPointer(attribs.normal,3,gl.FLOAT,false,0,0);
+gl.bindBuffer(gl.ARRAY_BUFFER,mesh.color);
+gl.enableVertexAttribArray(attribs.color);
+gl.vertexAttribPointer(attribs.color,3,gl.FLOAT,false,0,0);
+gl.uniformMatrix4fv(uniforms.model,false,model);
+gl.uniform1f(uniforms.alpha,alpha);
+gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,mesh.index);
+gl.drawElements(gl.TRIANGLES,mesh.count,gl.UNSIGNED_SHORT,0);
+}
+function loadBest(){try{return Number(localStorage.getItem('pan3d-best'))||0}catch(e){return 0}}
+let best=loadBest();
+function saveBest(){best=Math.max(best,score);try{localStorage.setItem('pan3d-best',String(best))}catch(e){}}
+let W=1,H=1,dpr=1;
+let state='menu';
+let tower=[];
+let particles=[];
+let currentScale=1;
+const baseY=.3;
+let currentHeight=baseY;
+let moving={x:0,y:0,z:0,scale:1,phase:0,speed:1.5};
+let dropping=false;
+let fallY=0;
+let fallVY=0;
+let score=0;
+let toastLife=0;
+let cameraYaw=.72;
+let cameraPitch=.58;
+let cameraTargetY=1.2;
+let last=performance.now();
+let time=0;
+let pointer=null;
+const TOTAL_FLOORS=8;
+function updateHUD(){
+levelEl.textContent=`PISO ${Math.min(tower.length+1,TOTAL_FLOORS)}/${TOTAL_FLOORS}`;
+scoreEl.textContent=`PUNTOS ${score}`;
+}
+function showOverlay(cfg){
+overlayIcon.textContent=cfg.icon;
+overlayTitle.textContent=cfg.title;
+overlayText.textContent=cfg.text;
+overlayBtn.hidden=false;
+overlayBtn.textContent=cfg.button;
+overlayBtn.onclick=cfg.onClick;
+if(cfg.secondary){secondaryBtn.hidden=false;secondaryBtn.textContent=cfg.secondary;secondaryBtn.onclick=cfg.onSecondary}else secondaryBtn.hidden=true;
+overlay.classList.remove('hidden');
+}
+function hideOverlay(){overlay.classList.add('hidden')}
+function showToast(text){toast.textContent=text;toastLife=1.1;toast.style.opacity='1'}
+function spawnMoving(){
+dropping=false;
+moving.phase=tower.length%2?Math.PI:0;
+moving.speed=1.45+tower.length*.16;
+moving.scale=currentScale;
+moving.x=Math.sin(moving.phase)*3.1;
+moving.z=Math.cos(moving.phase)*3.1*.55;
+moving.y=currentHeight+2.4;
+fallY=moving.y;
+fallVY=0;
+updateHUD();
+}
+function initScene(){
+tower=[];
+particles=[];
+currentScale=1;
+currentHeight=baseY;
+score=0;
+cameraTargetY=1.2;
+spawnMoving();
+}
+function resetGame(){
+initScene();
+state='playing';
+hideOverlay();
+pauseBtn.style.display='block';
+hint.style.display='block';
+pointer=null;
+last=performance.now();
+}
+function showMenu(){
+state='menu';
+pauseBtn.style.display='none';
+hint.style.display='none';
+showOverlay({icon:'🍞',title:'PAN 3D',text:`La Torre Crocante\nToca para soltar el pan\nArrastra para rotar la cámara\nConstruye ${TOTAL_FLOORS} pisos sin fallar.${best>0?`\nRécord: ${best}`:''}`,button:'JUGAR',onClick:resetGame});
+}
+function togglePause(){
+if(state==='playing'){
+state='paused';
+pauseBtn.style.display='none';
+hint.style.display='none';
+pointer=null;
+showOverlay({icon:'⏸️',title:'PAUSA',text:`Puntos: ${score}\nPisos: ${tower.length}/${TOTAL_FLOORS}`,button:'CONTINUAR',onClick:togglePause,secondary:'REINICIAR',onSecondary:resetGame});
+}else if(state==='paused'){
+state='playing';
+hideOverlay();
+pauseBtn.style.display='block';
+hint.style.display='block';
+last=performance.now();
+}
+}
+function gameOver(reason){
+state='gameover';
+saveBest();
+pauseBtn.style.display='none';
+hint.style.display='none';
+pointer=null;
+showOverlay({icon:'🍞',title:'SE CAYÓ LA TORRE',text:`${reason}\nPuntos: ${score}\nPisos: ${tower.length}/${TOTAL_FLOORS}\nRécord: ${best}`,button:'REINTENTAR',onClick:resetGame});
+}
+function winGame(){
+state='won';
+saveBest();
+pauseBtn.style.display='none';
+hint.style.display='none';
+pointer=null;
+showOverlay({icon:'🏆',title:'¡TORRE CROCANTE!',text:`Completaste ${TOTAL_FLOORS} pisos de pan 3D.\nPuntos: ${score}\nRécord: ${best}`,button:'JUGAR OTRA VEZ',onClick:resetGame});
+}
+function drop(){
+if(state==='playing'&&!dropping){dropping=true;fallY=moving.y;fallVY=0}
+}
+function spawnBurst(x,y,z,count){
+for(let i=0;i<count;i++)particles.push({x:x+rand(-.5,.5),y:y+rand(0,.4),z:z+rand(-.5,.5),vx:rand(-2,2),vy:rand(1,4),vz:rand(-2,2),life:rand(.4,.8),maxLife:.8,size:rand(.5,1.2)});
+if(particles.length>70)particles.splice(0,particles.length-70);
+}
+function resolveDrop(){
+const top=tower.length?tower[tower.length-1]:{x:0,z:0,scale:1};
+const error=Math.hypot(moving.x-top.x,moving.z-top.z);
+const allowed=.95*currentScale+.25;
+if(error>allowed){gameOver('El pan no tuvo apoyo suficiente');return}
+const quality=error<.12?'perfect':error<.45?'good':'ok';
+const points=quality==='perfect'?300:quality==='good'?150:75;
+currentScale=Math.max(.45,currentScale*(quality==='perfect'?1:quality==='good'?.96:.88));
+score+=points;
+tower.push({x:top.x,z:top.z,y:currentHeight,scale:currentScale});
+currentHeight+=1;
+spawnBurst(top.x,currentHeight-.2,top.z,quality==='perfect'?18:10);
+showToast(quality==='perfect'?`PERFECTO +${points}`:quality==='good'?`BIEN +${points}`:`+${points}`);
+dropping=false;
+if(tower.length>=TOTAL_FLOORS)winGame();else spawnMoving();
+updateHUD();
+}
+function update(dt){
+if(dropping){
+fallVY-=9.8*dt;
+fallY+=fallVY*dt;
+if(fallY<=currentHeight){fallY=currentHeight;resolveDrop()}
+}else{
+moving.phase+=moving.speed*dt;
+moving.x=Math.sin(moving.phase)*3.1;
+moving.z=Math.cos(moving.phase)*3.1*.55;
+moving.y=currentHeight+2.4;
+}
+for(let i=particles.length-1;i>=0;i--){
+const p=particles[i];
+p.life-=dt;
+p.x+=p.vx*dt;
+p.y+=p.vy*dt;
+p.z+=p.vz*dt;
+p.vy-=9.8*dt;
+if(p.life<=0)particles.splice(i,1);
+}
+}
+function drawBread(x,y,z,scale,rot){
+const model=mul(mul(translation(x,y,z),rotationY(rot)),scaling(scale,1,scale));
+drawMesh(breadMesh,model);
+for(const s of seeds){const sm=mul(model,mul(translation(s[0],s[1],s[2]),rotationY(s[3])));drawMesh(seedMesh,sm)}
+}
+function shadowModel(x,y,z,rx,rz){return mul(translation(x,y,z),scaling(rx,1,rz))}
+function render(){
+gl.viewport(0,0,canvas.width,canvas.height);
+gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+const target=[0,cameraTargetY,0];
+const dist=8.5+currentHeight*.18;
+const cp=Math.cos(cameraPitch),sp=Math.sin(cameraPitch);
+const eye=[Math.sin(cameraYaw)*cp*dist,target[1]+sp*dist,Math.cos(cameraYaw)*cp*dist];
+const view=lookAt(eye,target,[0,1,0]);
+const proj=perspective(Math.PI/4,W/H,.1,100);
+gl.uniformMatrix4fv(uniforms.view,false,view);
+gl.uniformMatrix4fv(uniforms.proj,false,proj);
+gl.uniform3fv(uniforms.light,[-.45,.85,.3]);
+gl.uniform3fv(uniforms.camera,eye);
+gl.uniform3fv(uniforms.fog,[.12,.07,.18]);
+drawMesh(groundMesh,identity());
+gl.enable(gl.BLEND);
+gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+gl.depthMask(false);
+drawMesh(discMesh,shadowModel(0,.02,0,1.8+tower.length*.08,1.4+tower.length*.06),.28);
+let mx=moving.x,mz=moving.z,my=dropping?fallY:moving.y;
+if(state==='menu'){mx=Math.sin(time*.8)*3.1;mz=Math.cos(time*.8)*1.7;my=currentHeight+2.4+Math.sin(time*2)*.1}
+drawMesh(discMesh,shadowModel(mx,currentHeight+.025,mz,.9*moving.scale,.7*moving.scale),.22);
+gl.depthMask(true);
+gl.disable(gl.BLEND);
+drawMesh(baseMesh,translation(0,.15,0));
+drawMesh(decorA,mul(translation(-5,.9,-3),rotationY(.4)));
+drawMesh(decorB,mul(translation(5,.6,-4),rotationY(-.3)));
+drawMesh(decorC,mul(translation(-4.2,.4,3.5),rotationY(.2)));
+for(const b of tower)drawBread(b.x,b.y,b.z,b.scale,0);
+drawBread(mx,my,mz,moving.scale,Math.sin(time*2)*.12);
+for(const p of particles){const m=mul(translation(p.x,p.y,p.z),scaling(p.size,p.size,p.size));drawMesh(particleMesh,m,Math.max(0,p.life/p.maxLife))}
+}
+function resize(){
+W=window.innerWidth;
+H=window.innerHeight;
+dpr=Math.min(window.devicePixelRatio||1,2);
+canvas.width=Math.round(W*dpr);
+canvas.height=Math.round(H*dpr);
+canvas.style.width=W+'px';
+canvas.style.height=H+'px';
+}
+function loop(now){
+const dt=Math.min(.033,Math.max(0,(now-last)/1000));
+last=now;
+time+=dt;
+const desired=baseY+tower.length*.5+.4;
+cameraTargetY+=(desired-cameraTargetY)*Math.min(1,dt*3);
+if(toastLife>0){toastLife-=dt;if(toastLife<=0)toast.style.opacity='0'}
+if(state==='playing')update(dt);
+render();
+requestAnimationFrame(loop);
+}
+canvas.addEventListener('pointerdown',e=>{
+if(state!=='playing')return;
+e.preventDefault();
+pointer={id:e.pointerId,x:e.clientX,y:e.clientY,lastX:e.clientX,lastY:e.clientY,moved:false};
+if(canvas.setPointerCapture)canvas.setPointerCapture(e.pointerId);
+});
+canvas.addEventListener('pointermove',e=>{
+if(!pointer||e.pointerId!==pointer.id)return;
+e.preventDefault();
+const dx=e.clientX-pointer.lastX,dy=e.clientY-pointer.lastY;
+pointer.lastX=e.clientX;
+pointer.lastY=e.clientY;
+if(Math.hypot(e.clientX-pointer.x,e.clientY-pointer.y)>8)pointer.moved=true;
+cameraYaw-=dx*.008;
+cameraPitch=clamp(cameraPitch+dy*.005,.25,1.15);
+});
+canvas.addEventListener('pointerup',e=>{
+if(!pointer||e.pointerId!==pointer.id)return;
+if(!pointer.moved)drop();
+pointer=null;
+});
+canvas.addEventListener('pointercancel',()=>{pointer=null});
+pauseBtn.addEventListener('click',togglePause);
+window.addEventListener('keydown',e=>{
+if(['Space','Enter','ArrowLeft','ArrowRight'].includes(e.code))e.preventDefault();
+if((e.code==='Space'||e.code==='Enter')&&!e.repeat)drop();
+if((e.code==='KeyP'||e.code==='Escape')&&!e.repeat)togglePause();
+if(e.code==='ArrowLeft')cameraYaw+=.1;
+if(e.code==='ArrowRight')cameraYaw-=.1;
+});
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&state==='playing')togglePause()});
+window.addEventListener('resize',resize);
+resize();
+initScene();
+showMenu();
+requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
