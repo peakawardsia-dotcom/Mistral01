@@ -1,0 +1,757 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#1a100c">
+<title>PANlegend: El Último Pan</title>
+<style>
+:root{color-scheme:dark;font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+*{box-sizing:border-box}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#1a100c;user-select:none;-webkit-user-select:none}
+body{touch-action:none}
+button{font:inherit;cursor:pointer;-webkit-tap-highlight-color-transparent}
+#app{position:fixed;inset:0;overflow:hidden}
+#game{display:block;width:100%;height:100%;touch-action:none}
+#pauseBtn{position:absolute;z-index:6;top:calc(12px + env(safe-area-inset-top));right:calc(12px + env(safe-area-inset-right));width:46px;height:46px;border:1px solid rgba(255,224,170,.35);border-radius:14px;background:rgba(35,20,13,.72);color:#ffe8bd;font-size:20px;display:none;backdrop-filter:blur(6px)}
+#touchControls{position:absolute;inset:0;z-index:5;pointer-events:none;display:none}
+#touchControls.active{display:block}
+#joystick{position:absolute;left:calc(22px + env(safe-area-inset-left));bottom:calc(26px + env(safe-area-inset-bottom));width:124px;height:124px;border-radius:50%;border:2px solid rgba(255,224,170,.25);background:rgba(255,240,210,.07);pointer-events:auto;touch-action:none;backdrop-filter:blur(3px)}
+#knob{position:absolute;left:50%;top:50%;width:54px;height:54px;margin:-27px 0 0 -27px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fff0c2,#d99a4e 55%,#7a3f1d);border:2px solid rgba(255,238,196,.65);box-shadow:0 6px 18px rgba(0,0,0,.35)}
+#attackBtn{position:absolute;right:calc(26px + env(safe-area-inset-right));bottom:calc(38px + env(safe-area-inset-bottom));width:88px;height:88px;border-radius:50%;border:2px solid rgba(255,224,170,.45);background:radial-gradient(circle at 35% 30%,#b96b35,#6f351b 70%);color:#fff3d6;font-weight:900;font-size:14px;letter-spacing:.5px;pointer-events:auto;touch-action:none;box-shadow:0 8px 24px rgba(0,0,0,.35)}
+#overlay{position:absolute;inset:0;z-index:10;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(12,7,5,.68);backdrop-filter:blur(7px);text-align:center}
+#overlay.hidden{display:none}
+.panel{width:100%;max-width:430px;padding:30px 24px;border-radius:26px;border:1px solid rgba(255,218,150,.28);background:linear-gradient(160deg,rgba(91,52,31,.96),rgba(35,20,14,.97));box-shadow:0 24px 80px rgba(0,0,0,.5)}
+#overlayIcon{font-size:54px;line-height:1;filter:drop-shadow(0 8px 12px rgba(0,0,0,.35))}
+h1{margin:12px 0 10px;color:#ffd98a;font-size:clamp(32px,8vw,52px);line-height:1.05;text-shadow:0 3px 0 #6f351b,0 8px 24px rgba(0,0,0,.4)}
+#overlayText{margin:0 auto 22px;max-width:340px;color:#f3ddc2;font-size:15px;line-height:1.55;white-space:pre-line}
+.btn{display:block;width:100%;margin:10px 0 0;padding:14px 18px;border:0;border-radius:15px;background:linear-gradient(#ffd98a,#d9943f);color:#3b1e10;font-weight:900;font-size:17px;box-shadow:0 6px 0 #7a3f1d,0 12px 24px rgba(0,0,0,.25)}
+.btn:active{transform:translateY(3px);box-shadow:0 3px 0 #7a3f1d}
+.btn.secondary{background:rgba(255,238,196,.1);color:#ffe8bd;border:1px solid rgba(255,224,170,.3);box-shadow:none;font-size:15px}
+[hidden]{display:none!important}
+@media(max-height:520px){.panel{padding:18px 20px}#overlayIcon{font-size:36px}h1{margin:6px 0;font-size:30px}#overlayText{margin-bottom:12px;font-size:13px}.btn{padding:10px 14px;margin-top:6px}}
+</style>
+</head>
+<body>
+<div id="app">
+<canvas id="game" aria-label="PANlegend, juego de acción 2D"></canvas>
+<button id="pauseBtn" aria-label="Pausar">⏸</button>
+<div id="touchControls">
+<div id="joystick" aria-label="Joystick de movimiento"><div id="knob"></div></div>
+<button id="attackBtn" aria-label="Atacar">GOLPE</button>
+</div>
+<div id="overlay">
+<div class="panel">
+<div id="overlayIcon">🍞</div>
+<h1 id="overlayTitle">PANlegend</h1>
+<p id="overlayText"></p>
+<button id="overlayBtn" class="btn"></button>
+<button id="secondaryBtn" class="btn secondary" hidden></button>
+</div>
+</div>
+</div>
+<script>
+(() => {
+'use strict';
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const overlay = document.getElementById('overlay');
+const overlayIcon = document.getElementById('overlayIcon');
+const overlayTitle = document.getElementById('overlayTitle');
+const overlayText = document.getElementById('overlayText');
+const overlayBtn = document.getElementById('overlayBtn');
+const secondaryBtn = document.getElementById('secondaryBtn');
+const pauseBtn = document.getElementById('pauseBtn');
+const touchControls = document.getElementById('touchControls');
+const joystickBase = document.getElementById('joystick');
+const knob = document.getElementById('knob');
+const attackBtn = document.getElementById('attackBtn');
+let W = 0;
+let H = 0;
+let dpr = 1;
+let state = 'menu';
+let player = null;
+let enemies = [];
+let pickups = [];
+let particles = [];
+let texts = [];
+let decor = [];
+let toSpawn = [];
+let spawnTimer = 0;
+let score = 0;
+let wave = 1;
+let banner = 0;
+let shake = 0;
+let time = 0;
+let last = performance.now();
+let bgGradient = null;
+let vignette = null;
+const keys = new Set();
+const joystick = {x:0,y:0,pointerId:null,cx:0,cy:0,max:42};
+function loadBest(){try{return Number(localStorage.getItem('panlegend-best'))||0}catch(e){return 0}}
+let best = loadBest();
+function saveBest(){best=Math.max(best,score);try{localStorage.setItem('panlegend-best',String(best))}catch(e){}}
+function rand(min,max){return min+Math.random()*(max-min)}
+function clamp(v,min,max){return Math.max(min,Math.min(max,v))}
+function roundedRect(c,x,y,w,h,r){r=Math.min(r,w/2,h/2);c.beginPath();c.moveTo(x+r,y);c.arcTo(x+w,y,x+w,y+h,r);c.arcTo(x+w,y+h,x,y+h,r);c.arcTo(x,y+h,x,y,r);c.arcTo(x,y,x+w,y,r);c.closePath()}
+function shuffled(arr){for(let i=arr.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[arr[i],arr[j]]=[arr[j],arr[i]]}return arr}
+function resize(){
+W=window.innerWidth;
+H=window.innerHeight;
+dpr=Math.min(window.devicePixelRatio||1,2);
+canvas.width=Math.round(W*dpr);
+canvas.height=Math.round(H*dpr);
+canvas.style.width=W+'px';
+canvas.style.height=H+'px';
+ctx.setTransform(dpr,0,0,dpr,0,0);
+bgGradient=ctx.createRadialGradient(W/2,H*.45,30,W/2,H*.45,Math.max(W,H)*.78);
+bgGradient.addColorStop(0,'#65402a');
+bgGradient.addColorStop(.55,'#3b2419');
+bgGradient.addColorStop(1,'#1a100c');
+vignette=ctx.createRadialGradient(W/2,H/2,Math.min(W,H)*.2,W/2,H/2,Math.max(W,H)*.72);
+vignette.addColorStop(0,'rgba(0,0,0,0)');
+vignette.addColorStop(1,'rgba(0,0,0,.52)');
+decor=Array.from({length:46},()=>({x:Math.random()*W,y:Math.random()*H,r:rand(.5,2.2),a:rand(.025,.09)}));
+if(player){player.x=clamp(player.x,34,W-34);player.y=clamp(player.y,84,H-34)}
+}
+function showOverlay(cfg){
+overlayIcon.textContent=cfg.icon;
+overlayTitle.textContent=cfg.title;
+overlayText.textContent=cfg.text;
+overlayBtn.textContent=cfg.button;
+overlayBtn.onclick=cfg.onClick;
+if(cfg.secondary){secondaryBtn.hidden=false;secondaryBtn.textContent=cfg.secondary;secondaryBtn.onclick=cfg.onSecondary}else{secondaryBtn.hidden=true}
+overlay.classList.remove('hidden');
+}
+function hideOverlay(){overlay.classList.add('hidden')}
+function showMenu(){
+state='menu';
+pauseBtn.style.display='none';
+touchControls.classList.remove('active');
+const record=best>0?`\nRécord: ${best}`:'';
+showOverlay({icon:'🍞',title:'PANlegend',text:`El último pan defiende la panadería.\nJoystick / WASD para moverte\nBotón / ESPACIO para golpear\nDerrota 3 oleadas y al Rey Galleta.${record}`,button:'JUGAR',onClick:resetGame});
+}
+function setupWave(n){
+wave=n;
+banner=2.2;
+spawnTimer=.8;
+if(n===1)toSpawn=shuffled(Array(8).fill('crumb'));
+if(n===2)toSpawn=shuffled([...Array(8).fill('crumb'),...Array(3).fill('cookie')]);
+if(n===3){toSpawn=shuffled([...Array(6).fill('crumb'),...Array(2).fill('cookie')]);toSpawn.unshift('boss')}
+}
+function resetGame(){
+player={x:W/2,y:H/2,r:25,speed:230,hp:100,maxHp:100,attackCd:0,attackTimer:0,attackAngle:0,invuln:0,facing:-Math.PI/2,walk:0,moving:false};
+enemies=[];
+pickups=[];
+particles=[];
+texts=[];
+score=0;
+keys.clear();
+resetJoystick();
+setupWave(1);
+state='playing';
+hideOverlay();
+pauseBtn.style.display='block';
+touchControls.classList.add('active');
+}
+function togglePause(){
+if(state==='playing'){
+state='paused';
+touchControls.classList.remove('active');
+pauseBtn.style.display='none';
+resetJoystick();
+showOverlay({icon:'⏸️',title:'PAUSA',text:`Puntos: ${score}\nOleada: ${wave}/3`,button:'CONTINUAR',onClick:togglePause,secondary:'REINICIAR',onSecondary:resetGame});
+}else if(state==='paused'){
+state='playing';
+hideOverlay();
+pauseBtn.style.display='block';
+touchControls.classList.add('active');
+last=performance.now();
+}
+}
+function gameOver(){
+state='gameover';
+saveBest();
+touchControls.classList.remove('active');
+pauseBtn.style.display='none';
+resetJoystick();
+showOverlay({icon:'🍞',title:'TE HAN COMIDO',text:`Puntos: ${score}\nOleada: ${wave}/3\nRécord: ${best}`,button:'REINTENTAR',onClick:resetGame});
+}
+function winGame(){
+state='won';
+saveBest();
+touchControls.classList.remove('active');
+pauseBtn.style.display='none';
+resetJoystick();
+showOverlay({icon:'🏆',title:'¡VICTORIA!',text:`Has salvado la panadería.\nPuntos: ${score}\nRécord: ${best}`,button:'JUGAR OTRA VEZ',onClick:resetGame});
+}
+function spawnEnemy(type,x,y){
+const scale=1+(wave-1)*.15;
+let r=14,hp=34,speed=82,damage=8,points=10;
+if(type==='cookie'){r=22;hp=100;speed=50;damage=14;points=25}
+if(type==='boss'){r=44;hp=520;speed=54;damage=18;points=500;hp=520}
+if(type!=='boss')hp*=scale;
+speed+=wave*4;
+if(x===undefined||y===undefined){
+const edge=Math.floor(Math.random()*4);
+const m=54;
+if(edge===0){x=m;y=rand(100,H-50)}
+if(edge===1){x=W-m;y=rand(100,H-50)}
+if(edge===2){x=rand(50,W-50);y=96}
+if(edge===3){x=rand(50,W-50);y=H-m}
+}
+const e={type,x:clamp(x,30,W-30),y:clamp(y,88,H-30),r,hp,maxHp:hp,speed,damage,score:points,seed:rand(0,20),flash:0,kx:0,ky:0,attackCd:rand(0,.5),spawnCd:3.5};
+enemies.push(e);
+spawnBurst(e.x,e.y,type==='boss'?'#ffd166':'#d99a55',type==='boss'?24:6);
+}
+function spawnBurst(x,y,color,count){
+for(let i=0;i<count;i++){
+const a=rand(0,Math.PI*2),s=rand(30,170);
+particles.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,life:rand(.25,.65),maxLife:.65,size:rand(2,5),color,gravity:90});
+}
+if(particles.length>260)particles.splice(0,particles.length-260);
+}
+function damageEnemy(e,dmg,angle){
+if(e.hp<=0)return;
+e.hp-=dmg;
+e.flash=.12;
+e.kx+=Math.cos(angle)*180;
+e.ky+=Math.sin(angle)*180;
+spawnBurst(e.x,e.y,'#ffcf7a',4);
+if(e.hp<=0){
+score+=e.score;
+const boss=e.type==='boss';
+spawnBurst(e.x,e.y,boss?'#ffd166':'#b97a45',boss?42:14);
+texts.push({x:e.x,y:e.y-e.r,text:`+${e.score}`,color:'#ffe8a3',life:.85,maxLife:.85});
+const chance=boss?1:e.type==='cookie'?.35:.16;
+if(Math.random()<chance){
+pickups.push({x:e.x,y:e.y,r:12,life:14,seed:rand(0,6)});
+if(boss){pickups.push({x:e.x+24,y:e.y,r:12,life:14,seed:rand(0,6)});pickups.push({x:e.x-24,y:e.y,r:12,life:14,seed:rand(0,6)})}
+}
+shake=Math.max(shake,boss?14:4);
+}
+}
+function damagePlayer(amount){
+if(player.invuln>0||state!=='playing')return;
+player.hp-=amount;
+player.invuln=.75;
+shake=8;
+spawnBurst(player.x,player.y,'#ff6b4a',10);
+if(player.hp<=0){player.hp=0;gameOver()}
+}
+function attack(){
+if(state!=='playing'||!player||player.attackCd>0)return;
+player.attackCd=.42;
+player.attackTimer=.22;
+let nearest=null,nd=Infinity;
+for(const e of enemies){const d=Math.hypot(e.x-player.x,e.y-player.y);if(d<nd){nd=d;nearest=e}}
+player.attackAngle=nearest?Math.atan2(nearest.y-player.y,nearest.x-player.x):player.facing;
+for(const e of enemies){const d=Math.hypot(e.x-player.x,e.y-player.y);if(d<100+e.r)damageEnemy(e,28,Math.atan2(e.y-player.y,e.x-player.x))}
+enemies=enemies.filter(e=>e.hp>0);
+spawnBurst(player.x+Math.cos(player.attackAngle)*45,player.y+Math.sin(player.attackAngle)*45,'#ffe8a3',7);
+shake=Math.max(shake,3);
+}
+function update(dt){
+banner=Math.max(0,banner-dt);
+shake=Math.max(0,shake-24*dt);
+player.attackCd=Math.max(0,player.attackCd-dt);
+player.attackTimer=Math.max(0,player.attackTimer-dt);
+player.invuln=Math.max(0,player.invuln-dt);
+let dx=0,dy=0;
+if(keys.has('ArrowLeft')||keys.has('KeyA'))dx--;
+if(keys.has('ArrowRight')||keys.has('KeyD'))dx++;
+if(keys.has('ArrowUp')||keys.has('KeyW'))dy--;
+if(keys.has('ArrowDown')||keys.has('KeyS'))dy++;
+dx+=joystick.x;
+dy+=joystick.y;
+const len=Math.hypot(dx,dy);
+if(len>1){dx/=len;dy/=len}
+player.moving=len>.12;
+if(player.moving){player.facing=Math.atan2(dy,dx);player.walk+=dt*12}
+player.x=clamp(player.x+dx*player.speed*dt,34,W-34);
+player.y=clamp(player.y+dy*player.speed*dt,84,H-34);
+if(toSpawn.length){
+spawnTimer-=dt;
+if(spawnTimer<=0){const type=toSpawn.shift();spawnEnemy(type);spawnTimer=type==='boss'?1.4:.42}
+}
+for(let i=enemies.length-1;i>=0;i--){
+const e=enemies[i];
+if(e.hp<=0){enemies.splice(i,1);continue}
+e.flash=Math.max(0,e.flash-dt);
+e.attackCd-=dt;
+e.kx*=Math.max(0,1-7*dt);
+e.ky*=Math.max(0,1-7*dt);
+const ax=player.x-e.x,ay=player.y-e.y;
+const dist=Math.max(1,Math.hypot(ax,ay));
+e.x+= (ax/dist*e.speed+e.kx)*dt;
+e.y+= (ay/dist*e.speed+e.ky)*dt;
+if(e.type==='boss'){
+e.spawnCd-=dt;
+if(e.spawnCd<=0&&enemies.length<14){
+spawnEnemy('crumb',e.x+rand(-50,50),e.y+rand(-50,50));
+spawnEnemy('crumb',e.x+rand(-50,50),e.y+rand(-50,50));
+e.spawnCd=4.5;
+}
+}
+e.x=clamp(e.x,24,W-24);
+e.y=clamp(e.y,82,H-24);
+const contact=Math.hypot(player.x-e.x,player.y-e.y);
+if(contact<e.r+player.r-2&&e.attackCd<=0&&player.invuln<=0){
+damagePlayer(e.damage);
+e.attackCd=.9;
+const a=Math.atan2(player.y-e.y,player.x-e.x);
+player.x=clamp(player.x+Math.cos(a)*18,34,W-34);
+player.y=clamp(player.y+Math.sin(a)*18,84,H-34);
+}
+}
+enemies=enemies.filter(e=>e.hp>0);
+for(let i=0;i<enemies.length;i++)for(let j=i+1;j<enemies.length;j++){
+const a=enemies[i],b=enemies[j];
+let dx2=b.x-a.x,dy2=b.y-a.y;
+let d=Math.hypot(dx2,dy2);
+const min=a.r+b.r-4;
+if(d<min){
+if(d<.01){dx2=rand(-1,1);dy2=rand(-1,1);d=Math.hypot(dx2,dy2)}
+const push=(min-d)/2;
+const nx=dx2/d,ny=dy2/d;
+a.x-=nx*push;a.y-=ny*push;b.x+=nx*push;b.y+=ny*push;
+}
+}
+for(let i=pickups.length-1;i>=0;i--){
+const p=pickups[i];
+p.life-=dt;
+if(Math.hypot(p.x-player.x,p.y-player.y)<player.r+18){
+player.hp=Math.min(player.maxHp,player.hp+20);
+score+=5;
+texts.push({x:p.x,y:p.y-14,text:'+20 VIDA',color:'#b8f28a',life:1,maxLife:1});
+spawnBurst(p.x,p.y,'#fff3d6',12);
+pickups.splice(i,1);
+}else if(p.life<=0)pickups.splice(i,1);
+}
+for(let i=particles.length-1;i>=0;i--){
+const p=particles[i];
+p.life-=dt;
+p.x+=p.vx*dt;
+p.y+=p.vy*dt;
+p.vy+=p.gravity*dt;
+p.vx*=Math.max(0,1-2*dt);
+if(p.life<=0)particles.splice(i,1);
+}
+for(let i=texts.length-1;i>=0;i--){const t=texts[i];t.life-=dt;t.y-=30*dt;if(t.life<=0)texts.splice(i,1)}
+if(state!=='playing')return;
+if(toSpawn.length===0&&enemies.length===0){
+if(wave<3){score+=100;setupWave(wave+1)}else winGame();
+}
+}
+function breadPath(c){
+c.beginPath();
+c.moveTo(-29,12);
+c.bezierCurveTo(-34,-4,-26,-22,-12,-26);
+c.bezierCurveTo(-4,-31,4,-31,12,-26);
+c.bezierCurveTo(26,-22,34,-4,29,12);
+c.bezierCurveTo(18,23,-18,23,-29,12);
+c.closePath();
+}
+function drawBread(x,y,rot,alpha){
+ctx.save();
+ctx.translate(x,y);
+ctx.rotate(rot);
+ctx.globalAlpha=alpha;
+ctx.save();
+ctx.translate(0,25);
+ctx.scale(1,.35);
+ctx.beginPath();
+ctx.arc(0,0,31,0,Math.PI*2);
+ctx.fillStyle='rgba(0,0,0,.38)';
+ctx.fill();
+ctx.restore();
+ctx.strokeStyle='#7a3f1d';
+ctx.lineWidth=5;
+ctx.lineCap='round';
+ctx.beginPath();
+ctx.moveTo(-25,4);
+ctx.lineTo(-36,12+Math.sin(time*8)*2);
+ctx.moveTo(25,4);
+ctx.lineTo(36,12-Math.sin(time*8)*2);
+ctx.stroke();
+breadPath(ctx);
+const g=ctx.createLinearGradient(0,-32,0,24);
+g.addColorStop(0,'#fff3c4');
+g.addColorStop(.35,'#f2c06b');
+g.addColorStop(.72,'#c77a32');
+g.addColorStop(1,'#8a451f');
+ctx.fillStyle=g;
+ctx.fill();
+ctx.strokeStyle='#5a2d16';
+ctx.lineWidth=2;
+ctx.stroke();
+ctx.save();
+breadPath(ctx);
+ctx.clip();
+const hg=ctx.createRadialGradient(-12,-16,2,-12,-16,34);
+hg.addColorStop(0,'rgba(255,255,255,.42)');
+hg.addColorStop(1,'rgba(255,255,255,0)');
+ctx.fillStyle=hg;
+ctx.fillRect(-40,-40,80,80);
+for(let i=0;i<18;i++){
+const px=Math.sin(i*12.9898)*26;
+const py=Math.cos(i*78.233)*20;
+ctx.fillStyle='rgba(90,45,20,.18)';
+ctx.beginPath();
+ctx.arc(px,py,.8,0,Math.PI*2);
+ctx.fill();
+}
+ctx.restore();
+for(let i=-1;i<=1;i++){
+ctx.beginPath();
+ctx.moveTo(i*12-5,-19);
+ctx.quadraticCurveTo(i*12+2,-12,i*12+5,-3);
+ctx.strokeStyle='#7a3f1d';
+ctx.lineWidth=3;
+ctx.stroke();
+ctx.beginPath();
+ctx.moveTo(i*12-6,-20);
+ctx.quadraticCurveTo(i*12+1,-13,i*12+4,-4);
+ctx.strokeStyle='rgba(255,230,170,.75)';
+ctx.lineWidth=1;
+ctx.stroke();
+}
+const seeds=[[-18,-12,-.5],[0,-21,.2],[17,-11,.6],[-20,2,.3],[20,3,-.4],[0,9,.1]];
+for(const s of seeds){
+ctx.save();
+ctx.translate(s[0],s[1]);
+ctx.rotate(s[2]);
+ctx.beginPath();
+ctx.ellipse(0,0,3,1.5,0,0,Math.PI*2);
+ctx.fillStyle='#fff1c4';
+ctx.fill();
+ctx.strokeStyle='#b57a3a';
+ctx.lineWidth=.5;
+ctx.stroke();
+ctx.restore();
+}
+ctx.fillStyle='#2b160d';
+ctx.beginPath();
+ctx.ellipse(-9,0,3.2,4,0,0,Math.PI*2);
+ctx.ellipse(9,0,3.2,4,0,0,Math.PI*2);
+ctx.fill();
+ctx.fillStyle='#fff';
+ctx.beginPath();
+ctx.arc(-10,-1.5,1.1,0,Math.PI*2);
+ctx.arc(8,-1.5,1.1,0,Math.PI*2);
+ctx.fill();
+ctx.strokeStyle='#5a2d16';
+ctx.lineWidth=1.8;
+ctx.beginPath();
+ctx.arc(0,5,7,.15*Math.PI,.85*Math.PI);
+ctx.stroke();
+ctx.fillStyle='rgba(220,90,70,.25)';
+ctx.beginPath();
+ctx.ellipse(-17,6,4,2,0,0,Math.PI*2);
+ctx.ellipse(17,6,4,2,0,0,Math.PI*2);
+ctx.fill();
+ctx.restore();
+}
+function crumbPath(r,seed){
+const pts=10;
+ctx.beginPath();
+for(let i=0;i<pts;i++){
+const a=i/pts*Math.PI*2;
+const rr=r*(.86+.18*Math.sin(seed+i*2.3));
+const x=Math.cos(a)*rr,y=Math.sin(a)*rr;
+if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);
+}
+ctx.closePath();
+}
+function drawEnemy(e){
+ctx.save();
+ctx.translate(e.x,e.y);
+ctx.save();
+ctx.translate(0,e.r*.75);
+ctx.scale(1,.35);
+ctx.beginPath();
+ctx.arc(0,0,e.r*1.05,0,Math.PI*2);
+ctx.fillStyle='rgba(0,0,0,.32)';
+ctx.fill();
+ctx.restore();
+ctx.rotate(time*.35+e.seed);
+if(e.type==='cookie'||e.type==='boss'){
+ctx.beginPath();
+ctx.arc(0,0,e.r,0,Math.PI*2);
+}else crumbPath(e.r,e.seed);
+const g=ctx.createRadialGradient(-e.r*.35,-e.r*.4,2,0,0,e.r*1.25);
+if(e.type==='boss'){g.addColorStop(0,'#b97a45');g.addColorStop(.6,'#6f351b');g.addColorStop(1,'#2b160d')}
+else if(e.type==='cookie'){g.addColorStop(0,'#f0c06a');g.addColorStop(.65,'#c77a32');g.addColorStop(1,'#7a3f1d')}
+else{g.addColorStop(0,'#e5ad68');g.addColorStop(.65,'#a86232');g.addColorStop(1,'#5a2d16')}
+ctx.fillStyle=g;
+ctx.fill();
+ctx.strokeStyle='#3b1e10';
+ctx.lineWidth=e.type==='boss'?3:2;
+ctx.stroke();
+if(e.flash>0){ctx.globalAlpha=Math.min(1,e.flash*6);ctx.fillStyle='#fff';ctx.fill();ctx.globalAlpha=1}
+if(e.type==='cookie'||e.type==='boss'){
+const chips=e.type==='boss'?[[ -.45,-.2],[.35,-.4],[.45,.25],[-.25,.45],[0,.05]]:[[-.4,-.25],[.35,-.35],[.4,.3],[-.3,.4]];
+for(const c of chips){ctx.beginPath();ctx.arc(c[0]*e.r,c[1]*e.r,e.r*.12,0,Math.PI*2);ctx.fillStyle='#3b1e10';ctx.fill()}
+}
+const eyeY=e.type==='boss'?-e.r*.18:-e.r*.25;
+const eyeX=e.r*.32;
+ctx.fillStyle='#fff8e8';
+ctx.beginPath();
+ctx.arc(-eyeX,eyeY,e.r*.18,0,Math.PI*2);
+ctx.arc(eyeX,eyeY,e.r*.18,0,Math.PI*2);
+ctx.fill();
+ctx.fillStyle='#2b160d';
+ctx.beginPath();
+ctx.arc(-eyeX+1,eyeY+1,e.r*.09,0,Math.PI*2);
+ctx.arc(eyeX+1,eyeY+1,e.r*.09,0,Math.PI*2);
+ctx.fill();
+ctx.strokeStyle='#2b160d';
+ctx.lineWidth=2;
+ctx.beginPath();
+ctx.moveTo(-eyeX-e.r*.16,eyeY-e.r*.28);
+ctx.lineTo(-eyeX+e.r*.12,eyeY-e.r*.18);
+ctx.moveTo(eyeX+e.r*.16,eyeY-e.r*.28);
+ctx.lineTo(eyeX-e.r*.12,eyeY-e.r*.18);
+ctx.stroke();
+if(e.type==='boss'){
+const cg=ctx.createLinearGradient(0,-e.r-20,0,-e.r+4);
+cg.addColorStop(0,'#fff0a0');
+cg.addColorStop(1,'#d99a2b');
+ctx.fillStyle=cg;
+ctx.strokeStyle='#7a4a12';
+ctx.lineWidth=2;
+ctx.beginPath();
+ctx.moveTo(-e.r*.55,-e.r*.75);
+ctx.lineTo(-e.r*.55,-e.r-14);
+ctx.lineTo(-e.r*.25,-e.r-2);
+ctx.lineTo(0,-e.r-20);
+ctx.lineTo(e.r*.25,-e.r-2);
+ctx.lineTo(e.r*.55,-e.r-14);
+ctx.lineTo(e.r*.55,-e.r*.75);
+ctx.closePath();
+ctx.fill();
+ctx.stroke();
+}
+ctx.restore();
+if(e.hp<e.maxHp){
+const w=e.type==='boss'?70:34;
+roundedRect(ctx,e.x-w/2,e.y-e.r-14,w,5,2.5);
+ctx.fillStyle='rgba(0,0,0,.5)';
+ctx.fill();
+roundedRect(ctx,e.x-w/2+1,e.y-e.r-13,(w-2)*Math.max(0,e.hp/e.maxHp),3,1.5);
+ctx.fillStyle=e.type==='boss'?'#ff5d5d':'#ffc857';
+ctx.fill();
+}
+}
+function drawPickup(p){
+const bob=Math.sin(time*4+p.seed)*3;
+const alpha=p.life<3&&Math.floor(time*10)%2===0?.35:1;
+ctx.save();
+ctx.globalAlpha=alpha;
+ctx.translate(p.x,p.y+bob);
+ctx.save();
+ctx.translate(0,13);
+ctx.scale(1,.35);
+ctx.beginPath();
+ctx.arc(0,0,13,0,Math.PI*2);
+ctx.fillStyle='rgba(0,0,0,.3)';
+ctx.fill();
+ctx.restore();
+const g=ctx.createLinearGradient(0,-14,0,14);
+g.addColorStop(0,'#fffdf4');
+g.addColorStop(1,'#d8c7a8');
+roundedRect(ctx,-11,-12,22,26,6);
+ctx.fillStyle=g;
+ctx.fill();
+ctx.strokeStyle='#8f7a5a';
+ctx.lineWidth=1.5;
+ctx.stroke();
+ctx.fillStyle='#b89a6a';
+ctx.beginPath();
+ctx.moveTo(-7,-12);
+ctx.lineTo(0,-18);
+ctx.lineTo(7,-12);
+ctx.closePath();
+ctx.fill();
+ctx.strokeStyle='#c65b4a';
+ctx.lineWidth=3;
+ctx.beginPath();
+ctx.moveTo(0,-5);
+ctx.lineTo(0,7);
+ctx.moveTo(-6,1);
+ctx.lineTo(6,1);
+ctx.stroke();
+ctx.restore();
+}
+function drawPlayer(){
+if(!player)return;
+const alpha=player.invuln>0&&Math.floor(time*20)%2===0?.35:1;
+const rot=player.moving?Math.sin(player.walk)*.08:Math.sin(time*3)*.03;
+drawBread(player.x,player.y,rot,alpha);
+if(player.attackTimer>0){
+const p=1-player.attackTimer/.22;
+const a=player.attackAngle;
+ctx.save();
+ctx.globalAlpha=1-p;
+ctx.strokeStyle='#ffd98a';
+ctx.lineWidth=6*(1-p)+2;
+ctx.beginPath();
+ctx.arc(player.x,player.y,35+p*70,0,Math.PI*2);
+ctx.stroke();
+ctx.translate(player.x+Math.cos(a)*58,player.y+Math.sin(a)*58);
+ctx.rotate(a+Math.PI/2);
+const rg=ctx.createLinearGradient(-7,0,7,0);
+rg.addColorStop(0,'#8a451f');
+rg.addColorStop(.5,'#f2c06b');
+rg.addColorStop(1,'#8a451f');
+roundedRect(ctx,-7,-20,14,40,7);
+ctx.fillStyle=rg;
+ctx.fill();
+ctx.strokeStyle='#5a2d16';
+ctx.lineWidth=1.5;
+ctx.stroke();
+ctx.fillStyle='#c77a32';
+ctx.fillRect(-2,-27,4,8);
+ctx.fillRect(-2,19,4,8);
+ctx.restore();
+}
+}
+function drawBackground(){
+ctx.fillStyle='#1a100c';
+ctx.fillRect(0,0,W,H);
+ctx.fillStyle=bgGradient;
+ctx.fillRect(0,0,W,H);
+const tile=64;
+ctx.strokeStyle='rgba(255,220,170,.045)';
+ctx.lineWidth=1;
+ctx.beginPath();
+for(let x=0;x<=W;x+=tile){ctx.moveTo(x,0);ctx.lineTo(x,H)}
+for(let y=0;y<=H;y+=tile){ctx.moveTo(0,y);ctx.lineTo(W,y)}
+ctx.stroke();
+for(const d of decor){ctx.fillStyle=`rgba(255,230,190,${d.a})`;ctx.beginPath();ctx.arc(d.x,d.y,d.r,0,Math.PI*2);ctx.fill()}
+ctx.fillStyle=vignette;
+ctx.fillRect(0,0,W,H);
+roundedRect(ctx,8,8,W-16,H-16,24);
+ctx.strokeStyle='rgba(255,200,120,.14)';
+ctx.lineWidth=2;
+ctx.stroke();
+}
+function drawParticles(){
+for(const p of particles){ctx.globalAlpha=Math.max(0,p.life/p.maxLife);ctx.fillStyle=p.color;ctx.beginPath();ctx.arc(p.x,p.y,p.size,0,Math.PI*2);ctx.fill()}
+ctx.globalAlpha=1;
+}
+function drawTexts(){
+ctx.textAlign='center';
+ctx.font='bold 14px system-ui';
+for(const t of texts){ctx.globalAlpha=Math.max(0,t.life/t.maxLife);ctx.lineWidth=3;ctx.strokeStyle='rgba(40,20,10,.8)';ctx.strokeText(t.text,t.x,t.y);ctx.fillStyle=t.color;ctx.fillText(t.text,t.x,t.y)}
+ctx.globalAlpha=1;
+}
+function drawHUD(){
+if(state==='menu'||!player)return;
+const hp=Math.max(0,player.hp)/player.maxHp;
+const bw=Math.min(160,W*.38);
+ctx.save();
+ctx.textAlign='left';
+ctx.font='bold 12px system-ui';
+ctx.fillStyle='#f7dfb9';
+ctx.fillText('VIDA',16,20);
+roundedRect(ctx,16,28,bw,14,7);
+ctx.fillStyle='rgba(0,0,0,.45)';
+ctx.fill();
+if(hp>0){roundedRect(ctx,18,30,(bw-4)*hp,10,5);ctx.fillStyle=hp>.5?'#7ed957':hp>.25?'#ffc857':'#ff5d5d';ctx.fill()}
+ctx.textAlign='center';
+ctx.font='bold 16px system-ui';
+ctx.fillStyle='#ffe8bd';
+ctx.fillText(`OLEADA ${wave}/3`,W/2,24);
+ctx.textAlign='right';
+ctx.font='bold 13px system-ui';
+ctx.fillText(`PUNTOS ${score}`,W-16,74);
+const boss=enemies.find(e=>e.type==='boss');
+if(boss){
+const bw2=Math.min(320,W*.6),x=(W-bw2)/2,y=48;
+ctx.textAlign='center';
+ctx.font='bold 12px system-ui';
+ctx.fillStyle='#ffd0a0';
+ctx.fillText('REY GALLETA',W/2,y-5);
+roundedRect(ctx,x,y,bw2,10,5);
+ctx.fillStyle='rgba(0,0,0,.5)';
+ctx.fill();
+roundedRect(ctx,x+2,y+2,(bw2-4)*Math.max(0,boss.hp/boss.maxHp),6,3);
+ctx.fillStyle='#ff5d5d';
+ctx.fill();
+}
+if(banner>0){
+ctx.globalAlpha=Math.min(1,banner);
+ctx.textAlign='center';
+ctx.font='bold 34px system-ui';
+ctx.fillStyle='#ffe8bd';
+ctx.fillText(`OLEADA ${wave}`,W/2,H*.32);
+ctx.font='16px system-ui';
+ctx.fillText(wave===3?'Derrota al Rey Galleta':'Prepárate',W/2,H*.32+28);
+}
+ctx.restore();
+}
+function render(){
+drawBackground();
+ctx.save();
+if(shake>.1)ctx.translate(rand(-shake,shake),rand(-shake,shake));
+for(const p of pickups)drawPickup(p);
+for(const e of enemies)drawEnemy(e);
+drawPlayer();
+drawParticles();
+drawTexts();
+ctx.restore();
+drawHUD();
+}
+function loop(now){
+const dt=Math.min(.033,Math.max(0,(now-last)/1000));
+last=now;
+time+=dt;
+if(state==='playing')update(dt);
+render();
+requestAnimationFrame(loop);
+}
+function resetJoystick(){joystick.x=0;joystick.y=0;joystick.pointerId=null;knob.style.transform=''}
+function updateJoystick(e){
+const dx=e.clientX-joystick.cx,dy=e.clientY-joystick.cy;
+const d=Math.hypot(dx,dy);
+const clamped=d>joystick.max?joystick.max:d;
+const nx=d?dx/d:0,ny=d?dy/d:0;
+joystick.x=nx*clamped/joystick.max;
+joystick.y=ny*clamped/joystick.max;
+knob.style.transform=`translate(${nx*clamped}px,${ny*clamped}px)`;
+}
+joystickBase.addEventListener('pointerdown',e=>{
+if(state!=='playing')return;
+e.preventDefault();
+const r=joystickBase.getBoundingClientRect();
+joystick.cx=r.left+r.width/2;
+joystick.cy=r.top+r.height/2;
+joystick.pointerId=e.pointerId;
+joystickBase.setPointerCapture(e.pointerId);
+updateJoystick(e);
+});
+joystickBase.addEventListener('pointermove',e=>{if(e.pointerId===joystick.pointerId){e.preventDefault();updateJoystick(e)}});
+joystickBase.addEventListener('pointerup',e=>{if(e.pointerId===joystick.pointerId)resetJoystick()});
+joystickBase.addEventListener('pointercancel',()=>resetJoystick());
+attackBtn.addEventListener('pointerdown',e=>{e.preventDefault();attack()});
+attackBtn.addEventListener('click',attack);
+attackBtn.addEventListener('contextmenu',e=>e.preventDefault());
+pauseBtn.addEventListener('click',togglePause);
+window.addEventListener('keydown',e=>{
+if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(e.code))e.preventDefault();
+keys.add(e.code);
+if(e.code==='Space'&&!e.repeat)attack();
+if((e.code==='KeyP'||e.code==='Escape')&&!e.repeat)togglePause();
+});
+window.addEventListener('keyup',e=>keys.delete(e.code));
+window.addEventListener('blur',()=>{keys.clear();resetJoystick()});
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&state==='playing')togglePause()});
+window.addEventListener('resize',resize);
+resize();
+showMenu();
+requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
